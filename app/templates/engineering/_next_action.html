@@ -1,0 +1,12 @@
+{# A small Next-Action block. Mirrors the prototype's right-rail card. #}
+{% if redacted %}
+  <p class="err">Redacted — see G-ETASK-06.</p>
+{% else %}
+  <div class="na">
+    <strong>{{ task.title }}</strong><br>
+    <span class="derived">state: {{ task.state }} · due: {{ task.due_date }}</span>
+  </div>
+  {% if reasons %}
+    <p class="help">Suggested next step: pick one of the valid transitions on the left.</p>
+  {% endif %}
+{% endif %}

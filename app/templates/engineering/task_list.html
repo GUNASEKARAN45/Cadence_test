@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Engineering Tasks{% endblock %}
+{% block header %}Engineering Tasks{% endblock %}
+{% block body %}
+<div class="wrap">
+  <main>
+    <div class="card">
+      <h2>Filters</h2>
+      <form method="get" action="/engineering/tasks/list" class="row">
+        <div><label class="f">Owner</label><input name="owner" value="{{ q.owner or '' }}"></div>
+        <div><label class="f">Part</label><input name="part" value="{{ q.part or '' }}"></div>
+        <div><label class="f">WO</label><input name="wo" value="{{ q.wo or '' }}"></div>
+        <div><label class="f">Project</label><input name="project" value="{{ q.project or '' }}"></div>
+        <div>
+          <label class="f">State</label>
+          <select name="state">
+            <option value="">(any)</option>
+            <option {% if q.state == "open" %}selected{% endif %}>open</option>
+            <option {% if q.state == "in_progress" %}selected{% endif %}>in_progress</option>
+            <option {% if q.state == "blocked" %}selected{% endif %}>blocked</option>
+            <option {% if q.state == "done" %}selected{% endif %}>done</option>
+            <option {% if q.state == "cancelled" %}selected{% endif %}>cancelled</option>
+          </select>
+        </div>
+        <div>
+          <label class="f">Overdue</label>
+          <select name="overdue">
+            <option value="">(any)</option>
+            <option value="true" {% if q.overdue == "true" %}selected{% endif %}>overdue</option>
+          </select>
+        </div>
+        <div style="flex:0">
+          <label class="f">&nbsp;</label>
+          <button class="primary" type="submit">Filter</button>
+        </div>
+      </form>
+      <p><a href="/engineering/tasks/new">+ New task</a></p>
+    </div>
+
+    <div class="card">
+      <h2>Tasks</h2>
+      <table role="grid" style="width:100%;border-collapse:collapse">
+        <thead>
+          <tr style="text-align:left">
+            <th>Task</th><th>Part / WO / PO</th><th>Owner</th>
+            <th>State</th><th>Due</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+            {% set t = r.task %}
+            <tr style="border-top:1px solid var(--line)">
+              <td>
+                {% if r.redacted %}
+                  <em>(redacted — controlled part)</em>
+                {% else %}
+                  <a href="/engineering/tasks/{{ t.task_id }}/detail">{{ t.title }}</a>
+                {% endif %}
+              </td>
+              <td>
+                {% if r.redacted %}
+                  —
+                {% else %}
+                  {{ t.part_ref or '' }} {{ t.work_order_ref or '' }} {{ t.project_ref or '' }}
+                {% endif %}
+              </td>
+              <td>{{ t.owner or "—" }}</td>
+              <td>
+                <span class="badge state-{{ t.state }}">
+                  <span class="dot" aria-hidden="true"></span>
+                  <span class="lbl">{{ t.state }}</span>
+                </span>
+              </td>
+              <td>
+                {{ t.due_date }}
+                {% if not r.redacted and t.due_date < today %}
+                  <span class="overdue" aria-label="overdue">overdue</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5">No tasks match.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </main>
+</div>
+{% endblock %}

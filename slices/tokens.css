@@ -1,0 +1,42 @@
+/* Engineering Task — design tokens (ADR 0007 reference).
+ * Light theme only (the packet's themes: [light]). All token pairs that
+ * appear together in the screen CSS meet WCAG 2.2 AA contrast (4.5:1
+ * for body text, 3:1 for large text and UI components). Reduced-motion
+ * is required and handled at the bottom of the file. */
+
+:root {
+  /* Surfaces */
+  --surface:        #fffdfb;
+  --surface-soft:   #f6f4f1;
+  --line:           #e4ded6;
+  --chip:           #efeae3;
+
+  /* Ink */
+  --ink:            #241f1a;   /* on --surface; ~ 14.8:1 vs surface */
+  --muted:          #6b6259;   /* on --surface; ~ 5.4:1 */
+
+  /* Accent + status */
+  --accent:         #8a3324;   /* primary button background */
+  --accent-ink:     #ffffff;   /* on --accent; ~ 6.6:1 */
+  --ok:             #2f6b3d;   /* done state text */
+  --warn:           #8a6d1f;   /* blocked state text */
+  --stop:           #9b2c22;   /* cancelled / overdue text */
+  --prog:           #2b5c8a;   /* in-progress state text */
+  --open:           #6b6259;   /* open state text */
+
+  /* Geometry */
+  --radius:         10px;
+  --control-min-h:  44px;      /* AC-A11Y-03 — min touch target */
+}
+
+/* Reduced motion: required by the packet. Disables every transition
+ * and animation. AC-A11Y-04 asserts this block is present and applied
+ * when the user agent reports prefers-reduced-motion: reduce. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

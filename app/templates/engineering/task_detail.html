@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Engineering Task · {{ task.task_id }}{% endblock %}
+{% block header %}
+  Engineering Task · <code>{{ task.task_id }}</code>
+  <span class="badge state-{{ task.state }}">
+    <span class="dot" aria-hidden="true"></span>
+    <span class="lbl">{{ task.state }}</span>
+  </span>
+{% endblock %}
+{% block body %}
+<div class="wrap">
+  <main>
+    <div class="card">
+      <h2>Task</h2>
+      {% if redacted %}
+        <p class="err">This task is on a controlled part and is hidden from non-US-persons.</p>
+        <div class="kv"><span class="k">State</span><span>{{ task.state }}</span></div>
+        <div class="kv"><span class="k">Due</span><span>{{ task.due_date }}</span></div>
+        <div class="kv"><span class="k">Owner</span><span>{{ task.owner or "—" }}</span></div>
+      {% else %}
+        <div class="kv"><span class="k">Title</span><span>{{ task.title }}</span></div>
+        <div class="kv"><span class="k">Type</span><span>{{ task.task_type }}</span></div>
+        <div class="kv">
+          <span class="k">Anchor</span>
+          <span>
+            {% if task.part_ref %}part: {{ task.part_ref }}{% endif %}
+            {% if task.work_order_ref %} · WO: {{ task.work_order_ref }}{% endif %}
+            {% if task.project_ref %} · PO: {{ task.project_ref }}{% endif %}
+          </span>
+        </div>
+        <p class="help">
+          Why a part or work order? <a href="#{{ help_anchor.topic_id }}">{{ help_anchor.topic_id }}</a>
+        </p>
+        <div class="kv">
+          <span class="k">Owner</span><span>{{ task.owner or "—" }}</span>
+        </div>
+        <div class="kv">
+          <span class="k">Due</span>
+          <span>
+            {{ task.due_date }}
+            {% if task.project_ref %}
+              <span class="derived">derived from {{ task.project_ref }}</span>
+            {% endif %}
+            {% if task.due_date < today %}
+              <span class="overdue" aria-label="overdue">overdue</span>
+            {% endif %}
+          </span>
+        </div>
+        <p class="help">
+          Where the due date comes from: <a href="#{{ help_due.topic_id }}">{{ help_due.topic_id }}</a>
+        </p>
+        {% if task.capacity_estimate is not none %}
+        <div class="kv">
+          <span class="k">Capacity (h)</span><span>{{ task.capacity_estimate }}</span>
+        </div>
+        {% endif %}
+      {% endif %}
+    </div>
+
+    {% if not redacted %}
+    <div class="card">
+      <h2>Lifecycle — only valid moves are offered</h2>
+      <div class="actions">
+        {% for to_state, label in reasons %}
+          <button>{{ label }}</button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Audit trail (append-only)</h2>
+      <div class="audit" aria-live="polite">
+        {% for a in audit %}
+          <div>
+            <span>{{ a.at }}</span> ·
+            <strong>{{ a.action }}</strong>
+            {% if a.from_state %}<span> {{ a.from_state }} → {{ a.to_state }}</span>{% endif %}
+            {% if a.field_changed %}<span> field={{ a.field_changed }}</span>{% endif %}
+            {% if a.reason %}<span> reason={{ a.reason }}</span>{% endif %}
+            <span> actor={{ a.actor }}</span>
+          </div>
+        {% endfor %}
+      </div>
+      <p class="help" id="{{ help_audit.topic_id }}">
+        {{ help_audit.goal }} — {{ help_audit.confusion }} ({{ help_audit.topic_id }})
+      </p>
+    </div>
+    {% endif %}
+  </main>
+
+  <aside>
+    <div class="card">
+      <h2>Next-Action</h2>
+      {% include "engineering/_next_action.html" %}
+    </div>
+  </aside>
+</div>
+{% endblock %}
