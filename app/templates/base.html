@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title</title>
+<link rel="stylesheet" href="/slices/tokens.css">
+<style>
+  body{margin:0;background:var(--surface-soft);color:var(--ink);
+       font:15px/1.5 Carlito,Calibri,"Segoe UI",system-ui,Arial,sans-serif}
+  header.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+              padding:12px 20px;border-bottom:1px solid var(--line);
+              background:var(--surface)}
+  h1{font-size:17px;margin:0;font-weight:650}
+  h2{font-size:12px;letter-spacing:.05em;text-transform:uppercase;
+     color:var(--muted);margin:0 0 12px}
+  .grow{flex:1}
+  .wrap{display:grid;grid-template-columns:1fr 340px;gap:16px;
+        padding:16px 20px;max-width:1120px;margin:0 auto}
+  @media (max-width:900px){.wrap{grid-template-columns:1fr}}
+  .card{background:var(--surface);border:1px solid var(--line);
+        border-radius:var(--radius);padding:16px;margin-bottom:16px}
+  label.f{display:block;font-size:12px;color:var(--muted);
+          margin:8px 0 3px}
+  input,select,textarea{width:100%;padding:7px 9px;border:1px solid var(--line);
+                        border-radius:6px;background:var(--surface-soft);
+                        color:var(--ink);font:inherit;
+                        min-height:var(--control-min-h)}
+  .row{display:flex;gap:10px}.row>*{flex:1}
+  button{font:inherit;min-height:var(--control-min-h);padding:0 14px;
+         border-radius:8px;border:1px solid var(--line);
+         background:var(--surface);color:var(--ink);cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--accent)}
+  button.primary{background:var(--accent);color:var(--accent-ink);
+                 border-color:var(--accent)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .kv{display:flex;justify-content:space-between;font-size:13.5px;
+      padding:4px 0;border-bottom:1px dotted var(--line)}
+  .kv .k{color:var(--muted)}
+  .derived{font-size:11.5px;color:var(--muted);font-style:italic}
+  .audit{font:12.5px/1.6 ui-monospace,Consolas,monospace;
+         background:var(--surface-soft);border:1px solid var(--line);
+         border-radius:8px;padding:10px;max-height:240px;overflow:auto}
+  .audit div{padding:2px 0;border-bottom:1px dotted var(--line)}
+  .badge{display:inline-flex;align-items:center;gap:6px;
+          border-radius:999px;padding:3px 12px;font-size:12.5px;
+          font-weight:600;border:1px solid var(--line)}
+  .badge .dot{width:8px;height:8px;border-radius:50%}
+  .badge.state-open .dot{background:var(--open)}
+  .badge.state-in_progress .dot{background:var(--prog)}
+  .badge.state-blocked .dot{background:var(--warn)}
+  .badge.state-done .dot{background:var(--ok)}
+  .badge.state-cancelled .dot{background:var(--stop)}
+  .overdue{color:var(--stop);font-weight:600}
+  .overdue::before{content:"⚠ "}
+  .help{font-size:12px;color:var(--muted);margin-top:4px}
+  .help a{color:var(--accent);text-decoration:underline}
+  .na{border:1px solid var(--line);border-left:3px solid var(--accent);
+      border-radius:8px;padding:10px;font-size:13px}
+  .err{color:var(--stop);font-size:12.5px;margin-top:6px;min-height:1.2em}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>$header</h1>
+  <span class="grow"></span>
+  <span class="derived">ERP record of truth · no Odoo shadow · posts nothing</span>
+</header>
+$body
+</body>
+</html>

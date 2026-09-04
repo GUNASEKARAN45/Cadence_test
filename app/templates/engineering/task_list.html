@@ -1,0 +1,41 @@
+<div class="wrap">
+  <main>
+    <div class="card">
+      <h2>Filters</h2>
+      <form method="get" action="/engineering/tasks/list" class="row">
+        <div><label class="f">Owner</label><input name="owner" value="$owner_value"></div>
+        <div><label class="f">Part</label><input name="part" value="$part_value"></div>
+        <div><label class="f">WO</label><input name="wo" value="$wo_value"></div>
+        <div><label class="f">Project</label><input name="project" value="$project_value"></div>
+        <div>
+          <label class="f">State</label>
+          <select name="state">$state_options_raw</select>
+        </div>
+        <div>
+          <label class="f">Overdue</label>
+          <select name="overdue">$overdue_options_raw</select>
+        </div>
+        <div style="flex:0">
+          <label class="f">&nbsp;</label>
+          <button class="primary" type="submit">Filter</button>
+        </div>
+      </form>
+      <p><a href="/engineering/tasks/new">+ New task</a></p>
+    </div>
+
+    <div class="card">
+      <h2>Tasks</h2>
+      <table role="grid" style="width:100%;border-collapse:collapse">
+        <thead>
+          <tr style="text-align:left">
+            <th>Task</th><th>Part / WO / PO</th><th>Owner</th>
+            <th>State</th><th>Due</th>
+          </tr>
+        </thead>
+        <tbody>
+          $rows_html_raw
+        </tbody>
+      </table>
+    </div>
+  </main>
+</div>
