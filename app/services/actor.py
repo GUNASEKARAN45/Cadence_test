@@ -9,6 +9,14 @@ header-driven identity for the integration tests.
 
 Identity is a tiny value object carrying the actor id, the role and
 whether the actor is a US-person (ITAR-relevant).
+
+Defense-in-depth: an unknown actor (one passed via the X-Actor header
+that does not resolve in the users table) is *not* implicitly granted
+US-person status. A synthetic identity built from headers carries
+``us_person=False`` so that any future code path that forgets to check
+``actor.role == "unknown"`` cannot accidentally bypass G-ETASK-06.
+The routers already refuse on ``role == "unknown"``; the ``False`` here
+is a belt-and-braces guarantee for the read paths too.
 """
 from __future__ import annotations
 
@@ -50,6 +58,13 @@ def from_request(request) -> Identity:
     ``X-Actor`` and the US-person flag in ``X-Us-Person`` (``true`` /
     ``false``). If the headers are absent, the request is treated as
     anonymous and the routes refuse.
+
+    For an unknown actor (one supplied via ``X-Actor`` that does not
+    resolve), a synthetic identity is returned with ``role="unknown"``
+    and ``us_person=False``. The False is the defense-in-depth
+    guarantee: even if a future call site forgets to check
+    ``role == "unknown"``, the ITAR gate still sees a non-US-person
+    and refuses writes / redacts reads on a controlled part.
     """
     actor_id = request.headers.get("X-Actor") or request.headers.get("x-actor")
     us = request.headers.get("X-Us-Person") or request.headers.get("x-us-person")
@@ -58,10 +73,12 @@ def from_request(request) -> Identity:
         if ident is not None:
             return ident
     # Header fallback: build a synthetic identity for test convenience.
+    # us_person defaults to False for unknown actors so a missed
+    # role-check cannot escalate an attacker to US-person.
     return Identity(
         actor=actor_id or "anonymous",
         role="unknown",
-        us_person=(us or "true").lower() in ("1", "true", "yes"),
+        us_person=False,
     )
 
 

@@ -20,19 +20,37 @@ class TestIdempotency(TestCase):
         self.assertIsNone(t1_key(""))
 
     def test_t2_key(self) -> None:
-        k = t2_key("T-1", "re-1")
+        k = t2_key("T-1", "re-1", "IK-1")
         self.assertIn("T-1", k)
         self.assertIn("re-1", k)
-        # Same second → same key.
-        self.assertEqual(k, t2_key("T-1", "re-1"))
+        self.assertIn("IK-1", k)
+        # Same key inputs in the same second → same key.
+        self.assertEqual(k, t2_key("T-1", "re-1", "IK-1"))
 
     def test_t3_key(self) -> None:
-        k = t3_key("T-1", "done")
+        k = t3_key("T-1", "done", "IK-1")
         self.assertIn("done", k)
+        self.assertIn("IK-1", k)
+        # Same to_state + same client_key in the same second → same key.
+        self.assertEqual(
+            t3_key("T-1", "in_progress", "IK-1"),
+            t3_key("T-1", "in_progress", "IK-1"),
+        )
+        # Different client_key → different key.
+        self.assertNotEqual(
+            t3_key("T-1", "in_progress", "IK-1"),
+            t3_key("T-1", "in_progress", "IK-2"),
+        )
+        # Different to_state → different key.
+        self.assertNotEqual(
+            t3_key("T-1", "in_progress", "IK-1"),
+            t3_key("T-1", "done", "IK-1"),
+        )
 
     def test_t4_key(self) -> None:
-        k = t4_key("T-1", "title")
+        k = t4_key("T-1", "title", "IK-1")
         self.assertIn("title", k)
+        self.assertIn("IK-1", k)
 
     def test_current_second_format(self) -> None:
         s = current_second()

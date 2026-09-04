@@ -17,14 +17,30 @@ Handlers are written as simple functions taking ``(request, **kwargs)``
 and returning a ``Response`` or a JSON-serializable object. Each route
 declares its method, path and parameter extractors; the dispatcher
 matches path segments as ``{name}`` placeholders.
+
+Concurrency: the server uses ``ThreadingHTTPServer`` so concurrent
+requests are served in parallel. The SLO ("task list p95 < 800ms;
+create/transition/assign p95 < 1s") is achievable under concurrent
+load only with a threaded or async server; the previous single-threaded
+HTTPServer serialised every request behind the first. (See the
+``SLO`` line in SPEC frontmatter.)
 """
 from __future__ import annotations
 
 import json
 import re
+import threading
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import unquote_plus, parse_qsl
+
+
+# Maximum request body size the dispatcher will read. A task create /
+# edit body is a small JSON object; 64 KiB is generous for the slice
+# and bounds a single client from hanging the server with a large
+# Content-Length on a tiny body (or a negative Content-Length).
+MAX_BODY_BYTES = 64 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -159,6 +175,27 @@ class Router:
 
 
 # ---------------------------------------------------------------------------
+# Query string parsing
+# ---------------------------------------------------------------------------
+
+
+def _parse_query(query: str) -> Dict[str, str]:
+    """Parse a URL query string into a flat dict.
+
+    Both keys and values are URL-decoded (``%2D`` becomes ``-``) so
+    callers can compare to fields like ``"re-1"`` directly. Repeated
+    keys: the last value wins; this is enough for the slice's filters
+    (every filter is a single-value form field).
+    """
+    out: Dict[str, str] = {}
+    if not query:
+        return out
+    for k, v in parse_qsl(query, keep_blank_values=True):
+        out[unquote_plus(k)] = unquote_plus(v)
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Base handler — bridges http.server to the Router.
 # ---------------------------------------------------------------------------
 
@@ -187,20 +224,57 @@ class _Handler(BaseHTTPRequestHandler):
     def do_PUT(self) -> None:  # noqa: N802
         self._dispatch("PUT")
 
+    def _read_content_length(self) -> Tuple[int, bool]:
+        """Return ``(body_length, overflow)``.
+
+        ``body_length`` is the number of bytes the dispatcher should
+        read. A negative or non-numeric Content-Length is treated as
+        0 (no body). A positive value above ``MAX_BODY_BYTES`` is
+        capped at the limit and the second return value is ``True``
+        so the dispatcher can return a 413 Payload Too Large instead
+        of silently truncating the body — a truncated body would
+        almost certainly fail to parse and look like a client bug.
+        """
+        raw = self.headers.get("Content-Length", "0") or "0"
+        try:
+            length = int(raw)
+        except ValueError:
+            return 0, False
+        if length < 0:
+            return 0, False
+        if length > MAX_BODY_BYTES:
+            return MAX_BODY_BYTES, True
+        return length, False
+
     def _dispatch(self, method: str) -> None:
-        length = int(self.headers.get("Content-Length", "0") or 0)
-        body = self.rfile.read(length) if length else b""
+        length, overflow = self._read_content_length()
+        if overflow:
+            # Reject the body up front with a 413 so the client
+            # doesn't block waiting for the server to read more than
+            # it ever will.
+            self._send_json(
+                413,
+                {"error": f"request body exceeds {MAX_BODY_BYTES} bytes"},
+            )
+            try:
+                self.close_connection = True
+            except Exception:
+                pass
+            return
+        try:
+            body = self.rfile.read(length) if length else b""
+        except Exception:
+            self._send_json(
+                400,
+                {"error": "could not read request body"},
+            )
+            try:
+                self.close_connection = True
+            except Exception:
+                pass
+            return
         path, _, query = self.path.partition("?")
-        query_dict: Dict[str, str] = {}
-        if query:
-            for pair in query.split("&"):
-                if not pair:
-                    continue
-                if "=" in pair:
-                    k, _, v = pair.partition("=")
-                    query_dict[k] = v
-                else:
-                    query_dict[pair] = ""
+        query_dict = _parse_query(query)
         handler, path_params = self.router.resolve(method, path)
         if handler is None:
             self._send_json(404, {"error": f"no route for {method} {path}"})
@@ -240,12 +314,20 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             payload = json.dumps(body, default=str).encode("utf-8")
             headers.setdefault("Content-Type", "application/json")
-        self.send_response(status)
-        for k, v in headers.items():
-            self.send_header(k, v)
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.send_response(status)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            # Client hung up before the response was written. Drop the
+            # connection cleanly; the request already failed.
+            try:
+                self.close_connection = True
+            except Exception:
+                pass
 
     def _send_json(self, status: int, body: Any) -> None:
         self._send(Response(status=status, body=body))
@@ -266,19 +348,19 @@ def make_handler_class(router: Router):
 # ---------------------------------------------------------------------------
 
 
-import threading
-from http.server import HTTPServer
-
-
 def make_server(router: Router, host: str = "127.0.0.1", port: int = 0):
     """Return ``(server, base_url)`` for an in-process HTTP server.
+
+    Uses ``ThreadingHTTPServer`` so concurrent requests are served in
+    parallel — the SLO (task list p95 < 800ms) is not achievable with a
+    serialised single-threaded server.
 
     Tests use this to hit the real HTTP layer with ``http.client``;
     integration tests assert the wire-level response body and the
     status code, not just the function return.
     """
     handler_cls = make_handler_class(router)
-    server = HTTPServer((host, port), handler_cls)
+    server = ThreadingHTTPServer((host, port), handler_cls)
     base_url = f"http://{host}:{server.server_address[1]}"
     return server, base_url
 
@@ -299,4 +381,5 @@ __all__ = [
     "make_handler_class",
     "make_server",
     "serve_in_thread",
+    "MAX_BODY_BYTES",
 ]

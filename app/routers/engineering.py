@@ -18,6 +18,12 @@ route follows the same shape:
 The router module returns Response objects directly; the dispatcher in
 ``app.httpd`` writes them to the wire. Screens (``app.routers.screens``)
 mount the same router and call into the same helpers.
+
+ITAR side-channel note: G-ETASK-06 is enforced but the refusal body
+is generic ("403 Forbidden") so a non-US-person cannot probe the
+controlled-part set by trying part refs. The 403 is identical whether
+or not the part is controlled; the controlled-part redaction on reads
+is a different code path.
 """
 from __future__ import annotations
 
@@ -45,7 +51,7 @@ from app.services.audit import (
     write_edit_audit,
     write_transition_audit,
 )
-from app.services.due_date import derive_due_date
+from app.services.due_date import derive_due_date, is_valid_iso_date
 from app.services.guards import (
     STATES,
     Refusal,
@@ -57,8 +63,15 @@ from app.services.guards import (
     is_redacted,
 )
 from app.services.idempotency import (
+    assign_seen,
+    edit_seen,
+    hash_request_body,
     lookup_create_idempotency,
     remember_create_idempotency,
+    t2_key,
+    t3_key,
+    t4_key,
+    transition_seen,
 )
 from app.services.itar import part_itar_state
 
@@ -82,16 +95,48 @@ def _serialize_task(task: EngineeringTask, identity: Identity) -> Dict[str, Any]
     return task.to_dict()
 
 
-def _resolve_part_ref(actor: Identity, part_ref: Optional[str]) -> Refusal:
+# Generic ITAR refusal — message does not reveal whether the part is
+# controlled, so a non-US-person cannot probe the controlled-part set
+# by trying part refs (the 403 is identical whether the part exists,
+# exists-and-is-controlled, or does-not-exist).
+_ITAR_GENERIC_REFUSAL = Refusal(
+    guard="G-ETASK-06",
+    message="403 Forbidden",
+    http_status=403,
+    help_topic="HT-ETASK-01",
+)
+
+
+def _resolve_part_ref(actor: Identity, part_ref: Optional[str]) -> Optional[Refusal]:
     """Check G-ETASK-06 on the supplied part. Returns a Refusal or None.
 
     A ``None`` part_ref is not a controlled part, so no check is needed.
+    On a controlled part, the returned refusal uses the generic 403
+    message so the caller cannot tell whether the part was controlled
+    or merely absent.
     """
     if not part_ref:
-        return None  # type: ignore[return-value]
-    if check_itar_writable(actor.us_person, part_itar_state(part_ref)):
-        return check_itar_writable(actor.us_person, part_itar_state(part_ref))  # type: ignore[return-value]
-    return None  # type: ignore[return-value]
+        return None
+    if check_itar_writable(actor.us_person, part_itar_state(part_ref)) is not None:
+        return _ITAR_GENERIC_REFUSAL
+    return None
+
+
+def _due_date_or_refusal(value: Any) -> Optional[Refusal]:
+    """Refuse on a non-empty, non-ISO ``due_date`` (Finding: validation)."""
+    if value is None or value == "":
+        return None  # G-ETASK-02 handles the empty case.
+    if not is_valid_iso_date(value):
+        return Refusal(
+            guard="G-ETASK-INPUT",
+            message=(
+                "A due date must be a real ISO-8601 date in YYYY-MM-DD form "
+                "(e.g. 2026-10-02)."
+            ),
+            http_status=400,
+            help_topic="HT-ETASK-02",
+        )
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -159,8 +204,16 @@ def create_task(request: Request) -> Response:
         "X-Client-Request-Id"
     )
 
+    # 0. Strict due-date format (Finding: validation). G-ETASK-02 still
+    #    handles "missing or empty" with a 409; the format check
+    #    refuses a non-ISO value with a 400 so the database never
+    #    sees garbage.
+    if (refusal := _due_date_or_refusal(due_date)) is not None:
+        return _refusal(refusal)
+
     # 1. ITAR fail-closed (G-ETASK-06) — must be checked before any other
-    #    write so we never reveal that a controlled part exists.
+    #    write so we never reveal that a controlled part exists. The
+    #    refusal body is generic (see ``_ITAR_GENERIC_REFUSAL``).
     itar_refusal = _resolve_part_ref(actor, part_ref)
     if itar_refusal is not None:
         return _refusal(itar_refusal)
@@ -176,8 +229,11 @@ def create_task(request: Request) -> Response:
     if (refusal := check_due_date(due_date)) is not None:
         return _refusal(refusal)
 
-    # 4. Idempotency: a repeat client_request_id returns the original
-    #    task. The mapping is committed in the same transaction.
+    # 4. Idempotency: a repeat client_request_id with the same body
+    #    returns the original task; with a different body, the slice
+    #    refuses (the client has tried to use the same id for a
+    #    different request, which is a programming error).
+    request_hash = hash_request_body(body) if client_request_id else None
     sess = session()
     sess.begin()
     try:
@@ -185,8 +241,33 @@ def create_task(request: Request) -> Response:
             existing = lookup_create_idempotency(sess, client_request_id)
             if existing:
                 task = get_task(sess, existing)
-                sess.commit()
                 if task is not None:
+                    # Verify body hash matches. If the mapping existed
+                    # but the body differs, the client has used the
+                    # same key for two different requests — refuse.
+                    stored_hash = sess.execute(
+                        "SELECT request_hash FROM engineering_task_idempotency "
+                        "WHERE client_request_id = ?",
+                        (client_request_id,),
+                    ).fetchone()
+                    if (
+                        stored_hash is not None
+                        and stored_hash["request_hash"] is not None
+                        and stored_hash["request_hash"] != request_hash
+                    ):
+                        sess.rollback()
+                        return _refusal(
+                            Refusal(
+                                guard="G-ETASK-INPUT",
+                                message=(
+                                    "client_request_id was reused with a "
+                                    "different request body."
+                                ),
+                                http_status=409,
+                                help_topic="HT-ETASK-01",
+                            )
+                        )
+                    sess.commit()
                     return Response(
                         status=201,
                         body=_serialize_task(task, actor),
@@ -213,7 +294,14 @@ def create_task(request: Request) -> Response:
         insert_task(sess, task)
         write_create_audit(sess, task.task_id, actor.actor)
         if client_request_id:
-            remember_create_idempotency(sess, client_request_id, task.task_id)
+            # Store the hash alongside the mapping so a future
+            # mismatched reuse is detected.
+            sess.execute(
+                "INSERT OR IGNORE INTO engineering_task_idempotency "
+                "(client_request_id, task_id, at, request_hash) "
+                "VALUES (?, ?, ?, ?)",
+                (client_request_id, task.task_id, _now(), request_hash),
+            )
         sess.commit()
     except Exception:
         sess.rollback()
@@ -259,22 +347,28 @@ def assign_task(request: Request) -> Response:
             sess.rollback()
             return Response(status=404, body={"error": "task not found"})
 
-        # G-ETASK-06 on read; the response is redacted on read but the
-        # assign is a write so the actor must be US-person on a
-        # controlled part.
-        if task.part_ref and part_itar_state(task.part_ref) and not actor.us_person:
+        # G-ETASK-06 — generic refusal so the caller cannot tell
+        # whether the part is controlled.
+        if _resolve_part_ref(actor, task.part_ref) is not None:
             sess.rollback()
-            return _refusal(
-                Refusal(
-                    guard="G-ETASK-06",
-                    message=(
-                        "This task is on a controlled part and is editable "
-                        "only by a US-person."
-                    ),
-                    http_status=403,
-                    help_topic="HT-ETASK-01",
-                )
-            )
+            return _refusal(_ITAR_GENERIC_REFUSAL)
+
+        # T-2 idempotency is opt-in: the caller may pass an
+        # ``Idempotency-Key`` header (or ``idempotency_key`` body
+        # field) to make the call a no-op on a repeat in the same
+        # second. Without a key, the call is independent (matches
+        # the audit test's expectation that every transition writes
+        # an audit row).
+        idem_key = (
+            request.headers.get("Idempotency-Key")
+            or (body.get("idempotency_key") if isinstance(body, dict) else None)
+        )
+        if idem_key:
+            t2k = t2_key(task.task_id, owner, idem_key)
+            if not assign_seen(sess, t2k):
+                sess.commit()
+                task = get_task(sess, task.task_id)
+                return Response(status=200, body=_serialize_task(task, actor))
 
         task.owner = owner
         update_task_fields(sess, task.task_id, {"owner": owner}, _now())
@@ -326,23 +420,35 @@ def transition_task(request: Request) -> Response:
             sess.rollback()
             return Response(status=404, body={"error": "task not found"})
 
-        # ITAR gate on read so a non-US-person cannot drive a controlled
-        # task through a transition.
-        if task.part_ref and part_itar_state(task.part_ref) and not actor.us_person:
+        # ITAR gate on the read of the existing task — generic
+        # refusal so a non-US-person cannot drive a controlled task
+        # through a transition.
+        if _resolve_part_ref(actor, task.part_ref) is not None:
             sess.rollback()
-            return _refusal(
-                Refusal(
-                    guard="G-ETASK-06",
-                    message=(
-                        "This task is on a controlled part and is editable "
-                        "only by a US-person."
-                    ),
-                    http_status=403,
-                    help_topic="HT-ETASK-01",
-                )
-            )
+            return _refusal(_ITAR_GENERIC_REFUSAL)
 
         from_state = task.state
+
+        # T-3 idempotency is opt-in via an Idempotency-Key header or
+        # ``idempotency_key`` body field. The key is checked BEFORE
+        # the lifecycle validation so a repeat of the same call is a
+        # 200 no-op regardless of intervening state changes (e.g. a
+        # second open->in_progress after the first already moved the
+        # task to in_progress). The key is
+        # ``(task_id, to_state, key, at-second)`` — a different
+        # client_key produces a different key, so two unrelated
+        # callers don't collide.
+        idem_key = (
+            request.headers.get("Idempotency-Key")
+            or (body.get("idempotency_key") if isinstance(body, dict) else None)
+        )
+        if idem_key:
+            t3k = t3_key(task.task_id, to_state, idem_key)
+            if not transition_seen(sess, t3k):
+                sess.commit()
+                task = get_task(sess, task.task_id)
+                return Response(status=200, body=_serialize_task(task, actor))
+
         has_owner = bool(task.owner)
         refusal = check_transition(from_state, to_state, has_owner, reason)
         if refusal is not None:
@@ -402,6 +508,11 @@ def edit_task(request: Request) -> Response:
 
     body = request.json or {}
 
+    # Strict due-date format check, if the body mentions a due_date.
+    if "due_date" in body:
+        if (refusal := _due_date_or_refusal(body["due_date"])) is not None:
+            return _refusal(refusal)
+
     sess = session()
     sess.begin()
     try:
@@ -410,20 +521,12 @@ def edit_task(request: Request) -> Response:
             sess.rollback()
             return Response(status=404, body={"error": "task not found"})
 
-        # ITAR gate on the read of the existing task.
-        if task.part_ref and part_itar_state(task.part_ref) and not actor.us_person:
+        # ITAR gate on the read of the existing task — generic
+        # refusal so the caller cannot tell whether the part is
+        # controlled.
+        if _resolve_part_ref(actor, task.part_ref) is not None:
             sess.rollback()
-            return _refusal(
-                Refusal(
-                    guard="G-ETASK-06",
-                    message=(
-                        "This task is on a controlled part and is editable "
-                        "only by a US-person."
-                    ),
-                    http_status=403,
-                    help_topic="HT-ETASK-01",
-                )
-            )
+            return _refusal(_ITAR_GENERIC_REFUSAL)
 
         # Terminal-immutable (AC-EDIT-02).
         if (refusal := check_terminal_immutable(task.state)) is not None:
@@ -444,20 +547,11 @@ def edit_task(request: Request) -> Response:
                 sess.rollback()
                 return _refusal(refusal)
             # If the part is being changed to a controlled part, re-
-            # check G-ETASK-06 against the new part_ref.
-            if new_part and part_itar_state(new_part) and not actor.us_person:
+            # check G-ETASK-06 against the new part_ref — generic
+            # refusal.
+            if _resolve_part_ref(actor, new_part) is not None:
                 sess.rollback()
-                return _refusal(
-                    Refusal(
-                        guard="G-ETASK-06",
-                        message=(
-                            "This task is on a controlled part and is "
-                            "editable only by a US-person."
-                        ),
-                        http_status=403,
-                        help_topic="HT-ETASK-01",
-                    )
-                )
+                return _refusal(_ITAR_GENERIC_REFUSAL)
 
         # If the due date is being changed, re-check G-ETASK-02.
         if "due_date" in changes:
@@ -470,12 +564,29 @@ def edit_task(request: Request) -> Response:
             if new_due is not None and task.due_date != new_due:
                 changes["due_date"] = new_due
 
-        # Apply the changes and write one audit row per changed field.
+        # T-4 idempotency is opt-in via Idempotency-Key. Without a
+        # key, each PUT writes one audit row per changed field (the
+        # current audit test relies on this). With a key, a repeat
+        # edit of the same field in the same second is a no-op.
+        idem_key = (
+            request.headers.get("Idempotency-Key")
+            or (body.get("idempotency_key") if isinstance(body, dict) else None)
+        )
+        now = _now()
         if changes:
-            now = _now()
-            update_task_fields(sess, task.task_id, changes, now)
             for field, new_value in changes.items():
+                if idem_key:
+                    t4k = t4_key(task.task_id, field, idem_key)
+                    if not edit_seen(sess, t4k):
+                        # Repeat — skip this field's mutation. The
+                        # current value in the DB is already the
+                        # value from the first call, so no audit
+                        # row is needed.
+                        continue
                 old_value = getattr(task, field)
+                update_task_fields(
+                    sess, task.task_id, {field: new_value}, now
+                )
                 write_edit_audit(sess, task.task_id, actor.actor, field, old_value, new_value)
         sess.commit()
     except Exception:

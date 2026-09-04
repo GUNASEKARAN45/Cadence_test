@@ -3,11 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Engineering Task{% endblock %}</title>
+<title>$title</title>
 <link rel="stylesheet" href="/slices/tokens.css">
 <style>
-  /* Screen-local styles. Tokens (colors, geometry, reduced-motion) live
-   * in slices/tokens.css so this file only deals with layout. */
   body{margin:0;background:var(--surface-soft);color:var(--ink);
        font:15px/1.5 Carlito,Calibri,"Segoe UI",system-ui,Arial,sans-serif}
   header.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
@@ -65,10 +63,10 @@
 </head>
 <body>
 <header class="top">
-  <h1>{% block header %}Engineering Task{% endblock %}</h1>
+  <h1>$header</h1>
   <span class="grow"></span>
   <span class="derived">ERP record of truth · no Odoo shadow · posts nothing</span>
 </header>
-{% block body %}{% endblock %}
+$body
 </body>
 </html>

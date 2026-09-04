@@ -232,8 +232,15 @@ def list_tasks(
 
 
 def list_audit(sess, task_id: str) -> List[EngineeringTaskAudit]:
+    # The primary key is a random UUID (audit_id), which is not
+    # monotonic — a secondary sort on it is non-deterministic under
+    # concurrent writes that share an at millisecond. SQLite's
+    # implicit ROWID is assigned in insertion order, so ORDER BY at
+    # ASC, rowid ASC is a stable, replayable ordering. AC-AUDIT-01
+    # ("reconstruct the full state history in order") depends on
+    # this.
     rows = sess.execute(
-        "SELECT * FROM engineering_task_audit WHERE task_id = ? ORDER BY at ASC, audit_id ASC",
+        "SELECT * FROM engineering_task_audit WHERE task_id = ? ORDER BY at ASC, rowid ASC",
         (task_id,),
     ).fetchall()
     return [EngineeringTaskAudit.from_row(r) for r in rows]

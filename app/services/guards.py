@@ -186,7 +186,7 @@ def check_transition(
 
     if key in NEEDS_REASON and not (reason and reason.strip()):
         return Refusal(
-            guard="G-ETASK-06-reason",  # internal id; see AC-TRANS-06
+            guard="G-ETASK-07",  # reason-required refusal; distinct from G-ETASK-06 (ITAR)
             message=(
                 f"A reason is required to {'block' if to_state == 'blocked' else 'cancel'} "
                 "this task."

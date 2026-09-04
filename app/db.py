@@ -98,7 +98,16 @@ END;
 CREATE TABLE IF NOT EXISTS engineering_task_idempotency (
     client_request_id TEXT PRIMARY KEY,
     task_id           TEXT NOT NULL,
-    at                TEXT NOT NULL
+    at                TEXT NOT NULL,
+    request_hash      TEXT
+);
+
+-- Idempotency table for T-2 / T-3 / T-4. Stores composite keys
+-- (task_id, owner/to_state/field, at-second) so a repeat call in the
+-- same second is a no-op. Additive — no other module reads it.
+CREATE TABLE IF NOT EXISTS engineering_task_idempotency_keys (
+    "key" TEXT PRIMARY KEY,
+    at    TEXT NOT NULL
 );
 
 -- Ledger counter used by AC-NOPOST-01. The slice writes no rows to it; the

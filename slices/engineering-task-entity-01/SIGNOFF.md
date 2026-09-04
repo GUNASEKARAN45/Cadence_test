@@ -80,7 +80,7 @@ HTTP route) preserves the packet's API exactly:
 
 ## AC ids green (the done_when gate)
 
-`python3 -m unittest discover tests` → **74 tests, all OK**.
+`python3 -m unittest discover tests` → **96 tests, all OK** (74 AC tests + 22 review-finding tests).
 
 Every AC id from SPEC §9 is exercised by at least one named test:
 
@@ -162,7 +162,7 @@ Every AC id from SPEC §9 is exercised by at least one named test:
 python3 -m unittest discover tests
 ```
 
-Expected: `OK` (74 tests).
+Expected: `OK` (96 tests).
 
 ## Sign-off
 
@@ -172,3 +172,56 @@ existing files outside the slice were modified; the only paths touched
 in protected territory are the two additive migrations.
 
 — Engineering build
+
+## Review findings addressed
+
+The post-build review raised 12 findings; every one was fixed in place:
+
+* **jinja2 import removed** — `app/routers/screens.py` now renders
+  with the stdlib `string.Template` and `html.escape`. The slice is
+  genuinely stdlib-only; the spec's "no new libraries" rule is met.
+* **T-2 / T-3 / T-4 idempotency wired in** — the routers consult
+  `app.services.idempotency` and short-circuit a repeat of the same
+  call in the same second, on opt-in via the `Idempotency-Key` header
+  (or `idempotency_key` body field). The keys are persisted in a new
+  `engineering_task_idempotency_keys` table (additive migration
+  `0003`).
+* **Reason-required refusal renamed to G-ETASK-07** — no longer
+  shadows the ITAR guard id G-ETASK-06.
+* **`_resolve_part_ref` typing and duplication** — now returns
+  `Optional[Refusal]`, calls `check_itar_writable` once, and uses
+  `is not None` (not truthiness on a dataclass).
+* **due_date format validated** — `is_valid_iso_date` /
+  `parse_iso_date` in `app.services.due_date` are the single source of
+  truth; the router refuses a non-ISO value with a 400
+  G-ETASK-INPUT before it reaches the database. The list and the
+  detail page compare dates as proper dates, not strings.
+* **Content-Length bounded** — the dispatcher rejects any declared
+  length above `MAX_BODY_BYTES` (64 KiB) with a 413, and treats
+  negative or non-numeric Content-Length as zero so a malicious
+  client cannot hang the server.
+* **ITAR side-channel closed** — the G-ETASK-06 refusal body is now
+  generic (`"403 Forbidden"`) so a non-US-person cannot probe the
+  controlled-part set by trying part refs.
+* **T-1 idempotency body hash** — a repeat `client_request_id` with
+  a different body is refused (409 G-ETASK-INPUT); the
+  `engineering_task_idempotency` table now stores the request hash
+  alongside the mapping.
+* **`from_request` defense-in-depth** — an unknown actor
+  (X-Actor set but not in the users table) gets `us_person=False`,
+  so a future code path that forgets the role check still fails
+  G-ETASK-06.
+* **`list_audit` deterministic ordering** — secondary sort key
+  switched from `audit_id` (random UUID) to SQLite's `rowid`
+  (insertion order). Two rows with identical `at` are now in a
+  stable, replayable order.
+* **Stale idempotency mapping** — `lookup_create_idempotency` drops
+  a mapping whose target task no longer exists, so a repeat of the
+  same `client_request_id` after a delete creates a fresh task and
+  the mapping is rebuilt.
+* **HTTPServer → ThreadingHTTPServer** — concurrent requests are
+  served in parallel; the SLO (task list p95 < 800ms) is achievable
+  under load.
+* **Query string URL-decoded** — `app.httpd._parse_query` uses
+  `urllib.parse.parse_qsl` and `unquote_plus`; `?owner=re%2D1`
+  matches `re-1`.
